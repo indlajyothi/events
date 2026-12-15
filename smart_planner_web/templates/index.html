@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>AI Task Organizer &amp; Smart Calendar Manager</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script>
+    if (localStorage.getItem("smart-planner-theme") === "dark") {
+      document.documentElement.dataset.theme = "dark";
+    }
+  </script>
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Smart Task Planner home">
+        <span class="brand-mark" aria-hidden="true">✓</span>
+        <span>Smart <strong>Planner</strong></span>
+      </a>
+      <div class="header-actions">
+        <button class="button button-outline" id="open-integrations" type="button" title="Configure Google Calendar &amp; AI">
+          <span class="status-dot{% if google_status.connected %} is-connected{% endif %}" aria-hidden="true"></span>
+          <span class="hide-xs">{% if google_status.connected %}Google Connected{% else %}Integrations{% endif %}</span>
+        </button>
+        <button class="button button-quiet" id="theme-toggle" type="button" aria-label="Toggle dark mode">
+          <span id="theme-icon" aria-hidden="true">☾</span>
+          <span class="theme-label">Dark mode</span>
+        </button>
+        <button class="button button-outline" id="open-ai-tab" type="button">
+          <span aria-hidden="true">✦</span> <span class="hide-xs">AI Plan</span>
+        </button>
+        <button class="button button-primary" id="add-task" type="button">
+          <span aria-hidden="true">＋</span> Add task
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="welcome-row">
+        <div>
+          <p class="eyebrow">AI TASK ORGANIZER &amp; SMART CALENDAR</p>
+          <h1>Make room for what matters.</h1>
+          <p class="welcome-copy">Organize tasks by project, break goals into steps with AI, and sync with Google Calendar—always with your explicit confirmation.</p>
+        </div>
+        <div class="welcome-actions">
+          <button class="button button-outline" id="add-calendar-event" type="button">
+            <span aria-hidden="true">📅</span> New calendar event
+          </button>
+          <button class="button button-outline" id="export-all" type="button">
+            <span aria-hidden="true">↗</span> Export pending .ics
+          </button>
+        </div>
+      </section>
+
+      <section class="stats-grid" aria-label="Task overview">
+        <article class="stat-card stat-overdue">
+          <span class="stat-icon" aria-hidden="true">!</span>
+          <div><p>Overdue</p><strong id="stat-overdue">{{ stats.overdue }}</strong></div>
+        </article>
+        <article class="stat-card stat-today">
+          <span class="stat-icon" aria-hidden="true">◷</span>
+          <div><p>Today</p><strong id="stat-today">{{ stats.today }}</strong></div>
+        </article>
+        <article class="stat-card stat-upcoming">
+          <span class="stat-icon" aria-hidden="true">↗</span>
+          <div><p>Upcoming</p><strong id="stat-upcoming">{{ stats.upcoming }}</strong></div>
+        </article>
+        <article class="stat-card stat-completed">
+          <span class="stat-icon" aria-hidden="true">✓</span>
+          <div><p>Completed</p><strong id="stat-completed">{{ stats.completed }}</strong></div>
+        </article>
+      </section>
+
+      <section class="reminders-banner" id="reminders-banner" {% if not reminders %}hidden{% endif %} aria-label="Upcoming reminders and deadlines">
+        <div class="reminders-header">
+          <div class="reminders-title-group">
+            <span class="reminder-bell" aria-hidden="true">🔔</span>
+            <div>
+              <strong>Upcoming Reminders &amp; Deadlines</strong>
+              <span class="reminders-subtitle" id="reminders-subtitle">{{ reminders|length }} active alert(s)</span>
+            </div>
+          </div>
+          <button class="button button-quiet btn-xs" id="enable-browser-alerts" type="button">Enable desktop alerts</button>
+        </div>
+        <div class="reminders-chips" id="reminders-chips">
+          {% for item in reminders[:4] %}
+          <span class="reminder-chip reminder-{{ item.reminder_type }}">
+            <strong>{{ item.title }}</strong> · {{ item.start_date }} {{ item.start_time }}
+            {% if item.reminder_type == 'overdue' %}(Overdue){% else %}(Reminder {{ item.reminder_minutes }}m){% endif %}
+          </span>
+          {% endfor %}
+        </div>
+      </section>
+
+      <nav class="workspace-tabs" aria-label="Workspace sections">
+        <button type="button" class="workspace-tab active" data-view="tasks">
+          <span>Tasks &amp; Projects</span>
+        </button>
+        <button type="button" class="workspace-tab" data-view="calendar">
+          <span>Smart Calendar</span>
+        </button>
+        <button type="button" class="workspace-tab" data-view="ai">
+          <span>AI Assistant</span>
+        </button>
+      </nav>
+
+      <!-- ── TASKS VIEW ─────────────────────────────────────────────────── -->
+      <section class="tasks-panel workspace-view" id="view-tasks" aria-labelledby="tasks-heading">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">AUTO-ORGANIZED BY PRIORITY &amp; DEADLINE</p>
+            <h2 id="tasks-heading">Tasks <span class="task-count" id="task-count">{{ tasks|length }}</span></h2>
+          </div>
+          <div class="panel-controls">
+            <label class="category-select-wrap">
+              <span class="visually-hidden">Filter by project category</span>
+              <select id="category-filter" aria-label="Filter by project category">
+                <option value="all">All projects</option>
+                {% for cat in categories %}
+                <option value="{{ cat }}">{{ cat }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label class="search-box">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <span class="visually-hidden">Search tasks</span>
+              <input id="task-search" type="search" placeholder="Search tasks..." autocomplete="off">
+              <kbd>/</kbd>
+            </label>
+          </div>
+        </div>
+
+        <nav class="filter-tabs" aria-label="Filter tasks">
+          <button type="button" class="filter-tab active" data-filter="all">All</button>
+          <button type="button" class="filter-tab" data-filter="today">Today</button>
+          <button type="button" class="filter-tab" data-filter="overdue">Overdue</button>
+          <button type="button" class="filter-tab" data-filter="pending">Pending</button>
+          <button type="button" class="filter-tab" data-filter="in_progress">In Progress</button>
+          <button type="button" class="filter-tab" data-filter="done">Completed</button>
+        </nav>
+
+        <div class="task-list" id="task-list">
+          {% for task in tasks %}
+          <article class="task-card{% if task.completed %} is-completed{% endif %}"
+                   data-task-id="{{ task.id }}"
+                   data-priority="{{ task.priority }}"
+                   data-date="{{ task.start_date }}"
+                   data-due="{{ task.due_date }}"
+                   data-category="{{ task.category }}"
+                   data-status="{{ task.status }}"
+                   data-completed="{{ 'true' if task.completed else 'false' }}">
+            <span class="task-priority priority-{{ task.priority }}" aria-label="{{ task.priority }} priority"></span>
+            <div class="task-main">
+              <div class="task-title-row">
+                <h3>{{ task.title }}</h3>
+                <span class="priority-badge priority-badge-{{ task.priority }}">{{ task.priority }}</span>
+                <span class="category-badge">{{ task.category }}</span>
+                {% if task.status == 'in_progress' %}
+                <span class="status-badge status-in-progress">In Progress</span>
+                {% elif task.completed %}
+                <span class="done-badge">Completed</span>
+                {% endif %}
+                {% if task.google_event_id %}
+                <span class="sync-badge" title="Synced with Google Calendar">GCal Synced</span>
+                {% endif %}
+              </div>
+              <p class="task-time">
+                <span aria-hidden="true">◷</span>
+                <time>{{ task.start_date }} · {{ task.start_time }}–{{ task.end_time }}</time>
+                <span class="time-separator">·</span>
+                <span>{{ task.duration }} min</span>
+                <span class="time-separator">·</span>
+                <span>Due {{ task.due_date }}</span>
+                <span class="time-separator">·</span>
+                <span>🔔 {{ task.reminder_minutes }}m</span>
+              </p>
+              {% if task.description %}<p class="task-notes">{{ task.description }}</p>{% endif %}
+            </div>
+            <div class="task-actions">
+              <button class="icon-button action-edit" type="button" aria-label="Edit {{ task.title }}" title="Edit task">✎</button>
+              <button class="icon-button action-reschedule" type="button" aria-label="Reschedule {{ task.title }}" title="Reschedule">⟳</button>
+              {% if not task.completed %}
+              <button class="icon-button action-complete" type="button" aria-label="Complete {{ task.title }}" title="Mark complete">✓</button>
+              {% endif %}
+              <button class="icon-button action-sync-gcal" type="button" aria-label="Sync {{ task.title }} to Google Calendar" title="Sync to Google Calendar">📅</button>
+              <button class="icon-button action-export" type="button" aria-label="Prepare .ics event for {{ task.title }}" title="Export .ics">↗</button>
+              <button class="icon-button action-delete" type="button" aria-label="Delete {{ task.title }}" title="Delete">×</button>
+            </div>
+          </article>
+          {% endfor %}
+          <div class="empty-state" id="empty-state" {% if tasks %}hidden{% endif %}>
+            <div class="empty-illustration" aria-hidden="true">✦</div>
+            <h3 id="empty-title">A little space to start</h3>
+            <p id="empty-copy">Add a task or ask the AI Assistant to build a step-by-step plan.</p>
+            <button type="button" class="button button-primary" id="empty-add">Add your first task</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── SMART CALENDAR VIEW ────────────────────────────────────────── -->
+      <section class="calendar-panel workspace-view" id="view-calendar" hidden aria-labelledby="calendar-heading">
+        <div class="calendar-toolbar">
+          <div class="calendar-title-group">
+            <p class="eyebrow">DAILY, WEEKLY &amp; MONTHLY SCHEDULES</p>
+            <h2 id="calendar-heading">Schedule</h2>
+          </div>
+          <div class="calendar-controls">
+            <div class="view-switcher" role="group" aria-label="Calendar view mode">
+              <button type="button" class="filter-tab" data-cal-mode="day">Day</button>
+              <button type="button" class="filter-tab active" data-cal-mode="week">Week</button>
+              <button type="button" class="filter-tab" data-cal-mode="month">Month</button>
+            </div>
+            <div class="nav-buttons">
+              <button type="button" class="button button-outline btn-sm" id="cal-prev" aria-label="Previous period">←</button>
+              <button type="button" class="button button-outline btn-sm" id="cal-today">Today</button>
+              <button type="button" class="button button-outline btn-sm" id="cal-next" aria-label="Next period">→</button>
+            </div>
+            <button type="button" class="button button-primary btn-sm" id="cal-new-event">＋ Event</button>
+          </div>
+        </div>
+
+        <div class="calendar-status-bar">
+          <span id="calendar-range-label" class="calendar-range-label"></span>
+          <span id="calendar-sync-status" class="calendar-sync-status">
+            {% if google_status.connected %}
+              ● Google Calendar connected ({{ google_status.account_email or 'primary' }})
+            {% else %}
+              ○ Showing local tasks · Connect Google Calendar in Integrations to sync live events
+            {% endif %}
+          </span>
+        </div>
+
+        <div class="calendar-layout">
+          <div class="calendar-grid-container" id="calendar-grid-container"></div>
+          <aside class="upcoming-events-aside" aria-label="Upcoming events">
+            <h3>Upcoming Events</h3>
+            <p class="aside-copy">Tasks &amp; synced Google Calendar events</p>
+            <div id="upcoming-events-list" class="upcoming-events-list"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ── AI ASSISTANT VIEW ──────────────────────────────────────────── -->
+      <section class="ai-panel workspace-view" id="view-ai" hidden aria-labelledby="ai-heading">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">POWERED BY {{ ai_status.model|upper }}</p>
+            <h2 id="ai-heading">AI Task &amp; Schedule Assistant</h2>
+          </div>
+          <span class="ai-provider-badge" id="ai-provider-badge">{{ ai_status.model }}</span>
+        </div>
+        <div class="ai-body">
+          <p class="ai-intro">Describe a project, task, or schedule change. The assistant will generate a structured proposal for your review—nothing is ever saved or changed until you click <strong>Confirm</strong>.</p>
+          <div class="ai-quick-chips">
+            <button type="button" class="chip-button" data-ai-preset="project" data-prompt="Break down launching a portfolio website into step-by-step tasks">Break down a project</button>
+            <button type="button" class="chip-button" data-ai-preset="event" data-prompt="Schedule a Google Calendar event for Sprint Review tomorrow at 2:00 PM for 60 minutes with high priority and 15 minute reminder">Schedule calendar event</button>
+            <button type="button" class="chip-button" data-ai-preset="reschedule" data-prompt="Reschedule my overdue tasks into open slots">Reschedule overdue tasks</button>
+            <button type="button" class="chip-button" data-ai-preset="task" data-prompt="Add a 45 minute high priority task to review quarterly roadmap tomorrow at 10am">Add prioritized task</button>
+          </div>
+
+          <form id="ai-form" class="ai-form" novalidate>
+            <label class="field field-full">
+              <span>What would you like to organize or schedule?</span>
+              <textarea id="ai-prompt" name="prompt" rows="3" placeholder="e.g. Break down preparing our Q1 product launch into steps by next Friday, or Schedule a 1-hour client sync tomorrow at 3 PM..."></textarea>
+            </label>
+            <div class="ai-options-grid">
+              <label class="field">
+                <span>Assistant mode</span>
+                <select id="ai-mode" name="mode">
+                  <option value="auto" selected>Auto-detect intent</option>
+                  <option value="project_plan">Project breakdown (multi-step)</option>
+                  <option value="calendar_event">Google Calendar event</option>
+                  <option value="reschedule">Reschedule tasks</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Project / Category</span>
+                <input id="ai-category" name="category" type="text" maxlength="60" placeholder="e.g. Work, Launch, Study">
+              </label>
+              <label class="field">
+                <span>Target start date <small>(optional)</small></span>
+                <input id="ai-start-date" name="start_date" type="date">
+              </label>
+              <label class="field">
+                <span>Target due date <small>(optional)</small></span>
+                <input id="ai-due-date" name="due_date" type="date">
+              </label>
+            </div>
+            <p class="form-error" id="ai-error" role="alert"></p>
+            <div class="ai-actions-row">
+              <button type="submit" class="button button-primary" id="ai-submit">
+                <span aria-hidden="true">✦</span> Generate proposal for review
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+    <footer class="page-footer">Mandatory confirmation active: no tasks or calendar events are modified without your explicit approval.</footer>
+  </div>
+
+  <!-- ── TASK ADD / EDIT / RESCHEDULE MODAL ─────────────────────────────── -->
+  <div class="modal-backdrop" id="form-backdrop" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="form-heading">
+      <div class="modal-heading">
+        <div><p class="eyebrow">PLAN AHEAD</p><h2 id="form-heading">Add a task</h2></div>
+        <button class="icon-button modal-close" type="button" data-close-form aria-label="Close">×</button>
+      </div>
+      <form id="task-form" novalidate>
+        <div class="form-grid">
+          <label class="field field-full">
+            <span>Task title</span>
+            <input name="title" type="text" maxlength="160" placeholder="e.g. Prepare project update" required>
+            <small class="field-error" data-error="title"></small>
+          </label>
+          <label class="field">
+            <span>Start date</span>
+            <input name="start_date" type="date" required>
+            <small class="field-error" data-error="start_date"></small>
+          </label>
+          <label class="field">
+            <span>Due date</span>
+            <input name="due_date" type="date" required>
+            <small class="field-error" data-error="due_date"></small>
+          </label>
+          <label class="field">
+            <span>Start time</span>
+            <input name="start_time" type="time" required>
+            <small class="field-error" data-error="start_time"></small>
+          </label>
+          <label class="field">
+            <span>Estimated duration <small>(minutes)</small></span>
+            <input name="duration" type="number" min="5" max="1440" step="5" value="30" required>
+            <small class="field-error" data-error="duration"></small>
+          </label>
+          <label class="field">
+            <span>Priority</span>
+            <select name="priority">
+              <option value="high">High</option>
+              <option value="medium" selected>Medium</option>
+              <option value="low">Low</option>
+            </select>
+            <small class="field-error" data-error="priority"></small>
+          </label>
+          <label class="field">
+            <span>Category / Project</span>
+            <input name="category" type="text" maxlength="60" value="General" placeholder="e.g. Work, Personal, Study">
+            <small class="field-error" data-error="category"></small>
+          </label>
+          <label class="field">
+            <span>Status</span>
+            <select name="status">
+              <option value="pending" selected>Pending</option>
+              <option value="in_progress">In Progress</option>
+              <option value="completed">Completed</option>
+            </select>
+            <small class="field-error" data-error="status"></small>
+          </label>
+          <label class="field">
+            <span>Reminder <small>(minutes before)</small></span>
+            <input name="reminder_minutes" type="number" min="0" max="1440" step="5" value="15">
+            <small class="field-error" data-error="reminder_minutes"></small>
+          </label>
+          <label class="field field-full">
+            <span>Description <small>(optional)</small></span>
+            <textarea name="description" rows="3" maxlength="2000" placeholder="Add a few helpful details..."></textarea>
+            <small class="field-error" data-error="description"></small>
+          </label>
+        </div>
+        <p class="form-error" id="form-error" role="alert"></p>
+        <div class="modal-footer">
+          <button class="button button-outline" type="button" data-close-form>Cancel</button>
+          <button class="button button-primary" type="submit">Preview changes <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- ── GOOGLE CALENDAR EVENT MODAL ────────────────────────────────────── -->
+  <div class="modal-backdrop" id="event-backdrop" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="event-heading">
+      <div class="modal-heading">
+        <div><p class="eyebrow">GOOGLE CALENDAR EVENT</p><h2 id="event-heading">New calendar event</h2></div>
+        <button class="icon-button modal-close" type="button" data-close-event aria-label="Close">×</button>
+      </div>
+      <form id="event-form" novalidate>
+        <div class="form-grid">
+          <label class="field field-full">
+            <span>Event title</span>
+            <input name="title" type="text" maxlength="160" placeholder="e.g. Architecture Review" required>
+            <small class="field-error" data-event-error="title"></small>
+          </label>
+          <label class="field">
+            <span>Date</span>
+            <input name="date" type="date" required>
+            <small class="field-error" data-event-error="date"></small>
+          </label>
+          <label class="field">
+            <span>Priority</span>
+            <select name="priority">
+              <option value="high">High</option>
+              <option value="medium" selected>Medium</option>
+              <option value="low">Low</option>
+            </select>
+            <small class="field-error" data-event-error="priority"></small>
+          </label>
+          <label class="field">
+            <span>Start time</span>
+            <input name="start_time" type="time" required>
+            <small class="field-error" data-event-error="start_time"></small>
+          </label>
+          <label class="field">
+            <span>End time</span>
+            <input name="end_time" type="time" required>
+            <small class="field-error" data-event-error="end_time"></small>
+          </label>
+          <label class="field field-full">
+            <span>Reminder <small>(minutes before event)</small></span>
+            <input name="reminder_minutes" type="number" min="0" max="40320" step="5" value="15">
+            <small class="field-error" data-event-error="reminder_minutes"></small>
+          </label>
+          <label class="field field-full">
+            <span>Description <small>(optional)</small></span>
+            <textarea name="description" rows="3" maxlength="2000" placeholder="Agenda, meeting link, or notes..."></textarea>
+            <small class="field-error" data-event-error="description"></small>
+          </label>
+        </div>
+        <p class="form-error" id="event-form-error" role="alert"></p>
+        <div class="modal-footer">
+          <button class="button button-outline" type="button" data-close-event>Cancel</button>
+          <button class="button button-primary" type="submit">Preview event <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- ── MANDATORY CONFIRMATION MODAL (Confirm / Edit / Cancel) ─────────── -->
+  <div class="modal-backdrop" id="confirm-backdrop" hidden>
+    <section class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-heading">
+      <div class="modal-heading">
+        <div><p class="eyebrow" id="confirm-eyebrow">MANDATORY APPROVAL</p><h2 id="confirm-heading">Confirm proposed changes</h2></div>
+        <button class="icon-button modal-close" type="button" data-cancel-confirm aria-label="Close">×</button>
+      </div>
+      <div class="preview-card" id="confirm-preview"></div>
+      <div class="confirm-editor" id="confirm-editor" hidden></div>
+      <div class="clash-warning" id="clash-warning" hidden>
+        <span class="warning-icon" aria-hidden="true">!</span>
+        <div><strong>Schedule clash detected</strong><p id="clash-copy"></p></div>
+      </div>
+      <p class="confirm-question" id="confirm-question">Would you like me to proceed with these changes?</p>
+      <p class="confirm-description" id="confirm-description"></p>
+      <p class="confirm-error" id="confirm-error" role="alert"></p>
+      <div class="modal-footer confirm-footer">
+        <button class="button button-outline" type="button" data-cancel-confirm>Cancel</button>
+        <button class="button button-outline" type="button" id="edit-confirm-action">Edit</button>
+        <button class="button button-primary" type="button" id="confirm-action">Confirm</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ── INTEGRATIONS SETTINGS MODAL (Google Calendar & Gemini AI) ──────── -->
+  <div class="modal-backdrop" id="integrations-backdrop" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="integrations-heading">
+      <div class="modal-heading">
+        <div><p class="eyebrow">CONNECTIONS</p><h2 id="integrations-heading">Google Calendar &amp; AI Settings</h2></div>
+        <button class="icon-button modal-close" type="button" data-close-integrations aria-label="Close">×</button>
+      </div>
+      <div class="integrations-section">
+        <h3>Google Calendar API (OAuth 2.0)</h3>
+        <p class="section-note" id="google-status-copy">{{ google_status.message }}</p>
+        <form id="google-creds-form" class="mini-form" novalidate>
+          <div class="form-grid">
+            <label class="field field-full">
+              <span>OAuth Client ID</span>
+              <input name="client_id" type="text" placeholder="123456-abc.apps.googleusercontent.com">
+            </label>
+            <label class="field field-full">
+              <span>OAuth Client Secret</span>
+              <input name="client_secret" type="password" placeholder="GOCSPX-...">
+            </label>
+          </div>
+          <div class="integration-buttons">
+            <button type="submit" class="button button-outline btn-sm">Save OAuth credentials</button>
+            <a class="button button-primary btn-sm" id="google-connect-btn" href="/auth/google/start">Connect Google Calendar</a>
+            <button type="button" class="button button-quiet btn-sm" id="google-disconnect-btn" {% if not google_status.connected %}hidden{% endif %}>Disconnect</button>
+          </div>
+        </form>
+      </div>
+      <hr class="modal-divider">
+      <div class="integrations-section">
+        <h3>AI Task Planner (Gemini API)</h3>
+        <p class="section-note">Optional: add a Gemini API key for LLM-powered planning. Without a key, the built-in Smart Local Planner runs offline.</p>
+        <form id="ai-config-form" class="mini-form" novalidate>
+          <div class="form-grid">
+            <label class="field">
+              <span>Gemini API Key</span>
+              <input name="gemini_api_key" type="password" placeholder="AIza...">
+            </label>
+            <label class="field">
+              <span>Model</span>
+              <input name="model" type="text" value="gemini-2.5-flash">
+            </label>
+          </div>
+          <div class="integration-buttons">
+            <button type="submit" class="button button-outline btn-sm">Save AI config</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <script id="tasks-data" type="application/json">{{ tasks|tojson }}</script>
+  <script id="google-status-data" type="application/json">{{ google_status|tojson }}</script>
+  <script id="ai-status-data" type="application/json">{{ ai_status|tojson }}</script>
+</body>
+</html>

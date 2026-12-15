@@ -1,0 +1,24 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*client_secret*.json
+google_credentials.json
+google_token.json
+ai_config.json
+
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local databases & instance data
+instance/
+*.db
+*.sqlite
+*.sqlite3
+*.ics
